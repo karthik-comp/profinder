@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <!--
+    Business Profit & ROI Simulator
+    ------------------------------------------------------------
+    Single-file SPA (HTML + CSS + vanilla JS). Chart.js loaded via CDN.
+    Mobile-first, responsive, accessible (WCAG AA), print-ready, and works offline after first load (inline Service Worker).
+
+    Extending for other businesses:
+    - Update the autofill map in JS (BUSINESS_PRESETS) with realistic defaults and an explainer.
+    - Add extra inputs in the Inputs panel if your business needs them (e.g., seasonality, churn). Hook them into getInputs() and simulateMonths().
+    - Sensitivity: add additional sliders and include them in runSensitivity().
+
+    LocalStorage key: roi_scenarios_v1
+  -->
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Business Profit & ROI Simulator</title>
+  <meta name="theme-color" content="#0ea5e9" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <style>
+    :root{
+      --bg:#f8fafc; /* slate-50 */
+      --card:#ffffff;
+      --text:#0f172a; /* slate-900 */
+      --muted:#475569; /* slate-600 */
+      --primary:#0ea5e9; /* sky-500 */
+      --primary-600:#0284c7;
+      --ring:#bae6fd;
+      --ok:#16a34a; /* green-600 */
+      --warn:#ca8a04; /* yellow-600 */
+      --bad:#dc2626; /* red-600 */
+      --shadow:0 10px 25px rgba(2,8,23,.08);
+      --radius:14px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+      background: var(--bg); color: var(--text);
+    }
+    a{ color: var(--primary); }
+    .container{ max-width:1200px; margin:0 auto; padding: clamp(12px,2vw,24px); }
+    header{ display:flex; flex-direction:column; gap:10px; margin: 12px 0 18px; }
+    .title{ font-size:clamp(1.4rem, 2.5vw, 2rem); font-weight:800; letter-spacing:.2px; }
+    .subtitle{ color:var(--muted); font-size:.95rem; }
+    .grid{ display:grid; grid-template-columns:1fr; gap:16px; }
+    @media(min-width: 960px){ .grid{ grid-template-columns: 420px 1fr; } }
+
+    .card{ background:var(--card); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .card h2{ margin:0 0 8px; font-size:1.05rem; }
+    .card .body{ padding:16px; }
+
+    /* Inputs */
+    .field{ display:flex; flex-direction:column; gap:6px; margin-bottom:12px; }
+    .field label{ font-weight:600; font-size:.95rem; }
+    .row{ display:grid; grid-template-columns: 1fr; gap:10px; }
+    @media(min-width:580px){ .row{ grid-template-columns: 1fr 1fr; } }
+    .hint{ color:var(--muted); font-size:.80rem; }
+    input[type="number"], select, input[type="text"]{
+      padding: 12px 12px; border:1px solid #e2e8f0; border-radius:12px; font-size:1rem; background:#fff;
+      outline:none; transition:.2s border, .2s box-shadow;
+    }
+    input[type="number"]:focus, select:focus, input[type="text"]:focus{
+      border-color:var(--primary); box-shadow:0 0 0 4px var(--ring);
+    }
+    input[type="range"]{ width:100%; }
+
+    .switch{ display:inline-flex; align-items:center; gap:10px; cursor:pointer; user-select:none; }
+    .switch input{ display:none; }
+    .toggle{ width:44px; height:24px; background:#e2e8f0; border-radius:999px; position:relative; transition:.2s; }
+    .toggle::after{ content:""; width:20px; height:20px; background:#fff; border-radius:50%; position:absolute; top:2px; left:2px; box-shadow:0 2px 6px rgba(0,0,0,.2); transition:.2s; }
+    .switch input:checked + .toggle{ background:var(--primary); }
+    .switch input:checked + .toggle::after{ transform: translateX(20px); }
+
+    .btns{ display:flex; flex-wrap:wrap; gap:8px; }
+    .btn{
+      appearance:none; border:0; background:var(--primary); color:white; padding:12px 14px; border-radius:12px; font-weight:700; cursor:pointer; box-shadow: var(--shadow);
+    }
+    .btn.secondary{ background:#e2e8f0; color:#111827; }
+    .btn.ghost{ background:transparent; color:var(--primary); border:2px solid var(--primary); }
+    .btn:active{ transform: translateY(1px); }
+
+    /* Summary cards */
+    .kpis{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    @media(min-width:740px){ .kpis{ grid-template-columns: repeat(3, 1fr); } }
+    @media(min-width:1100px){ .kpis{ grid-template-columns: repeat(6, 1fr); } }
+    .kpi{ background:var(--card); padding:12px; border-radius:12px; box-shadow:var(--shadow); display:flex; flex-direction:column; gap:6px; min-height:92px; }
+    .kpi .label{ color:var(--muted); font-size:.8rem; }
+    .kpi .value{ font-weight:800; }
+    .kpi.ok{ border-left:4px solid var(--ok); }
+    .kpi.warn{ border-left:4px solid var(--warn); }
+    .kpi.bad{ border-left:4px solid var(--bad); }
+
+    .charts{ display:grid; grid-template-columns:1fr; gap:12px; }
+    @media(min-width:900px){ .charts{ grid-template-columns: 1fr 1fr; } }
+
+    .recommend{ background:var(--card); border-radius:12px; box-shadow:var(--shadow); padding:12px; }
+    .recommend ul{ margin:8px 0 0 16px; }
+
+    .pill{ display:inline-flex; align-items:center; gap:8px; padding:6px 10px; border-radius:999px; background:#eef2ff; color:#3730a3; font-weight:700; font-size:.8rem; }
+
+    .explainer{ font-size:.85rem; color:var(--muted); background:#f1f5f9; border-radius:10px; padding:10px; margin-top:8px; }
+
+    .footer{ text-align:center; color:var(--muted); font-size:.8rem; margin:18px 0; }
+
+    /* Print styles (A4) */
+    @media print{
+      body{ background:#fff; }
+      .no-print{ display:none !important; }
+      .grid{ grid-template-columns: 1fr; }
+      header{ margin-bottom:0; }
+      .kpis{ grid-template-columns: repeat(3, 1fr); }
+      .charts{ grid-template-columns: 1fr; }
+      .explainer{ break-inside: avoid; }
+    }
+
+    /* Simple dark mode */
+    @media (prefers-color-scheme: dark){
+      :root{ --bg:#0b1220; --card:#0f172a; --text:#f8fafc; --muted:#94a3b8; --ring:#0ea5e955; }
+      input, select{ background:#0b1220; color:var(--text); border-color:#1f2937; }
+      .recommend{ background:#0f172a; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title" aria-label="Business Profit and ROI Simulator">Business Profit & ROI Simulator</div>
+      <div class="subtitle">Quickly test profitability, collaboration impact, and investment payback. Built for INR with Indian numbering. Works offline after first load.</div>
+      <div class="btns no-print" role="group" aria-label="Primary actions">
+        <button id="btnCalculate" class="btn" title="Run calculations now">Calculate</button>
+        <button id="btnSave" class="btn ghost" title="Save current inputs as a scenario">Save Scenario</button>
+        <button id="btnExport" class="btn ghost" title="Export printable report (use your browser's print to save as PDF)">Export PDF/PNG</button>
+        <button id="btnReset" class="btn secondary" title="Reset to Milk/Dairy example">Reset</button>
+        <span class="pill" id="perspectivePill" aria-live="polite">Perspective: <strong id="perspectiveText">Owner</strong></span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- Inputs Panel -->
+      <section class="card" id="inputsPanel" aria-labelledby="inputsTitle">
+        <div class="body">
+          <h2 id="inputsTitle">Inputs</h2>
+          <div class="field">
+            <label for="businessType">Business Type</label>
+            <select id="businessType" aria-describedby="bizHint">
+              <option>Milk/Dairy</option>
+              <option>Grocery</option>
+              <option>Cloud Kitchen</option>
+              <option>Clothing Retail</option>
+              <option>Custom</option>
+            </select>
+            <div class="hint" id="bizHint">Choose a preset to autofill assumptions. You can edit any values.</div>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="initialInvestment">Initial Investment (₹)</label>
+              <input id="initialInvestment" type="number" min="0" step="1000" value="100000" aria-describedby="initHint">
+              <div class="hint" id="initHint">Capital spent at Month 0 (equipment, setup, licenses, etc.).</div>
+            </div>
+            <div class="field">
+              <label for="horizon">Time Horizon (months)</label>
+              <input id="horizon" type="number" min="1" step="1" value="24">
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="monthlyRevenue">Monthly Revenue (₹)</label>
+            <input id="monthlyRevenue" type="number" min="0" step="1000" value="120000">
+            <input id="revSlider" type="range" min="0" max="300000" step="1000" value="120000" aria-label="Revenue slider">
+            <div class="hint">Tip: Drag slider to test pricing/volume changes quickly.</div>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="variableCost">Monthly Variable Cost (₹)</label>
+              <input id="variableCost" type="number" min="0" step="500" value="84000">
+            </div>
+            <div class="field">
+              <label for="fixedCost">Monthly Fixed Cost (₹)</label>
+              <input id="fixedCost" type="number" min="0" step="500" value="15000">
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="growth">Growth Rate (% per month)</label>
+              <input id="growth" type="number" step="0.1" value="1" aria-describedby="growthHint">
+              <div class="hint" id="growthHint">Applied to revenue each month (compounded).</div>
+            </div>
+            <div class="field">
+              <label for="discount">Discount Rate (% annual)</label>
+              <input id="discount" type="number" step="0.1" value="10" aria-describedby="discHint">
+              <div class="hint" id="discHint">Used for NPV. Monthly rate derived as (1+r)<sup>1/12</sup>-1.</div>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="taxRate">Tax Rate (% of profit)</label>
+              <input id="taxRate" type="number" step="0.1" value="0">
+            </div>
+            <div class="field">
+              <label for="perspective">Perspective</label>
+              <select id="perspective">
+                <option value="owner" selected>Owner (after partner share)</option>
+                <option value="total">Business Total</option>
+              </select>
+              <div class="hint">Owner perspective affects cashflows for Payback/NPV/IRR.</div>
+            </div>
+          </div>
+
+          <hr style="border:none;border-top:1px solid #e2e8f0; margin:12px 0;"/>
+          <h3 style="margin:6px 0 6px;">Collaboration / Partnering</h3>
+          <label class="switch" aria-label="Toggle collaboration">
+            <input id="collabToggle" type="checkbox">
+            <span class="toggle"></span>
+            <span>Enable partner model</span>
+          </label>
+
+          <div id="collabFields" style="display:none; margin-top:10px;">
+            <div class="row">
+              <div class="field">
+                <label for="partnerShare">Partner Share of Profits (%)</label>
+                <input id="partnerShare" type="number" min="0" max="100" step="1" value="30">
+              </div>
+              <div class="field">
+                <label for="partnerCapital">Partner Capital Contribution (₹)</label>
+                <input id="partnerCapital" type="number" min="0" step="1000" value="0">
+              </div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="fixedSplit">Owner Pays Fixed Cost (%)</label>
+                <input id="fixedSplit" type="number" min="0" max="100" step="1" value="100" aria-describedby="fixedSplitHint">
+                <div class="hint" id="fixedSplitHint">If 60, owner pays 60% of fixed costs; partner covers the rest.</div>
+              </div>
+              <div class="field">
+                <label for="shareModel">Revenue/Profit Share Model</label>
+                <select id="shareModel">
+                  <option value="profit" selected>Profit Share (after-profit)</option>
+                  <option value="revenue">Revenue Share</option>
+                </select>
+                <div class="hint">Profit share splits net profit after tax. Revenue share can be before costs.</div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="revenueShareTiming">Revenue Share Timing</label>
+              <select id="revenueShareTiming">
+                <option value="after" selected>After-profit share (default)</option>
+                <option value="before">Before-profit revenue share (owner gets remainder)</option>
+              </select>
+            </div>
+          </div>
+
+          <hr style="border:none;border-top:1px solid #e2e8f0; margin:12px 0;"/>
+          <h3 style="margin:6px 0 6px;">Sensitivity Analysis</h3>
+          <label class="switch" aria-label="Toggle sensitivity analysis">
+            <input id="sensToggle" type="checkbox">
+            <span class="toggle"></span>
+            <span>Enable ±20% revenue & cost sweep</span>
+          </label>
+          <div id="sensFields" style="display:none; margin-top:10px;">
+            <div class="row">
+              <div class="field">
+                <label for="sensRevenue">Revenue sensitivity (±%)</label>
+                <input id="sensRevenue" type="range" min="5" max="30" value="20">
+                <div class="hint">Run 5-point sweep: -X, -X/2, base, +X/2, +X.</div>
+              </div>
+              <div class="field">
+                <label for="sensCost">Cost sensitivity (±%)</label>
+                <input id="sensCost" type="range" min="5" max="30" value="20">
+              </div>
+            </div>
+          </div>
+
+          <div class="explainer" id="milkExplainer" role="note" aria-live="polite">
+            <strong>Milk/Dairy example assumptions:</strong>
+            Revenue = 200 liters/day × ₹20/litre × 30 days = ₹120,000.
+            Variable Cost = ₹14/litre × 200 × 30 = ₹84,000.
+            Fixed Cost ≈ ₹15,000 (rent, electricity, delivery). Growth 1%/month. Discount 10% annual. Tax 0%.
+            All editable.
+          </div>
+        </div>
+      </section>
+
+      <!-- Outputs Panel -->
+      <section id="outputsPanel">
+        <div class="kpis" aria-live="polite">
+          <div class="kpi" id="kpiProfit"><div class="label">Monthly Profit (₹)</div><div class="value" id="profitVal">–</div></div>
+          <div class="kpi" id="kpiGM"><div class="label">Gross Margin (%)</div><div class="value" id="gmVal">–</div></div>
+          <div class="kpi" id="kpiCM"><div class="label">Contribution Margin (₹)</div><div class="value" id="cmVal">–</div></div>
+          <div class="kpi" id="kpiBE"><div class="label">Break-even Revenue (₹/mo)</div><div class="value" id="beVal">–</div></div>
+          <div class="kpi" id="kpiPayback"><div class="label">Payback Period</div><div class="value" id="paybackVal">–</div></div>
+          <div class="kpi" id="kpiNPV"><div class="label">NPV (₹)</div><div class="value" id="npvVal">–</div></div>
+          <div class="kpi" id="kpiIRR"><div class="label">IRR (monthly)</div><div class="value" id="irrMVal">–</div></div>
+          <div class="kpi" id="kpiIRRA"><div class="label">IRR (annualized)</div><div class="value" id="irrAVal">–</div></div>
+        </div>
+
+        <div class="charts" style="margin-top:12px;">
+          <div class="card"><div class="body"><h2>Cumulative Net Cashflow</h2><canvas id="cfChart" height="160" aria-label="Cumulative cashflow line chart" role="img"></canvas></div></div>
+          <div class="card"><div class="body"><h2>Monthly P&L</h2><canvas id="plChart" height="160" aria-label="Monthly P&L bar chart" role="img"></canvas></div></div>
+          <div class="card" id="tornadoCard" style="display:none;"><div class="body"><h2>Tornado — Sensitivity Impact on NPV</h2><canvas id="tornadoChart" height="180" aria-label="Sensitivity tornado chart" role="img"></canvas><div class="hint" id="sensNote"></div></div></div>
+        </div>
+
+        <div class="recommend" style="margin-top:12px;">
+          <h2>Recommendations</h2>
+          <ul id="recoList"></ul>
+        </div>
+
+        <div class="card no-print" style="margin-top:12px;">
+          <div class="body">
+            <h2>Scenario Management</h2>
+            <div class="row">
+              <div class="field">
+                <label for="scenarioName">Scenario name</label>
+                <input id="scenarioName" type="text" placeholder="e.g., Dairy with partner 30%" />
+              </div>
+              <div class="field" style="align-self:end; display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn" id="btnSave2">Save</button>
+                <button class="btn secondary" id="btnLoad">Load…</button>
+                <button class="btn secondary" id="btnDelete">Delete</button>
+                <button class="btn ghost" id="btnExportJSON">Export JSON</button>
+                <input type="file" id="importFile" accept="application/json" style="display:none;" />
+                <button class="btn ghost" id="btnImportJSON">Import JSON</button>
+              </div>
+            </div>
+            <div class="hint">Saved scenarios live only on this device. Use Export/Import to move them.</div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span>Tip: Use <strong>Export PDF/PNG</strong> to print an A4 report (inputs hidden in print view).</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Chart.js CDN (defer) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+
+  <script>
+  (()=>{
+    'use strict';
+
+    // ----------------------- Utilities -----------------------
+    /** INR formatter with Indian numbering system */
+    const inrFmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+    const pctFmt = (x)=> (isFinite(x)? (x).toFixed(1)+'%':'–');
+    const clamp = (v, min, max)=> Math.min(max, Math.max(min, v));
+
+    /** Format INR helper */
+    function formatINR(n){ if(!isFinite(n)) return '–'; return inrFmt.format(Math.round(n)); }
+
+    /** Debounce */
+    function debounce(fn, ms){ let t; return (...args)=>{ clearTimeout(t); t = setTimeout(()=>fn(...args), ms); }; }
+
+    // ----------------------- Presets -------------------------
+    const BUSINESS_PRESETS = {
+      'Milk/Dairy': {
+        initialInvestment: 100000,
+        horizon: 24,
+        revenue: 120000,
+        variable: 84000,
+        fixed: 15000,
+        growth: 1,
+        discount: 10,
+        tax: 0,
+        explainer: 'Milk/Dairy example: 200 L/day × ₹20 × 30 = ₹120,000 revenue; variable ₹14/L ×200×30 = ₹84,000; fixed ≈ ₹15,000; growth 1%/mo; discount 10%/yr; tax 0%.'
+      },
+      'Grocery': { initialInvestment: 250000, horizon: 24, revenue: 300000, variable: 240000, fixed: 30000, growth: 1.5, discount: 10, tax: 0, explainer: 'Typical grocery margins ~20%. Adjust for your store size and rent.' },
+      'Cloud Kitchen': { initialInvestment: 350000, horizon: 24, revenue: 400000, variable: 260000, fixed: 70000, growth: 2, discount: 10, tax: 0, explainer: 'Cloud kitchen with aggregator fees. Tune fixed (rent, salaries) and variable (COGS + delivery).' },
+      'Clothing Retail': { initialInvestment: 300000, horizon: 24, revenue: 350000, variable: 210000, fixed: 50000, growth: 1.2, discount: 10, tax: 0, explainer: 'Retail often 40% gross margin. Adjust for seasonality and staffing.' },
+      'Custom': { initialInvestment: 100000, horizon: 24, revenue: 100000, variable: 70000, fixed: 15000, growth: 0, discount: 10, tax: 0, explainer: 'Start from your own numbers. All fields editable.' }
+    };
+
+    // ----------------------- State & DOM ---------------------
+    const $ = (sel)=> document.querySelector(sel);
+    const els = {
+      businessType: $('#businessType'),
+      initialInvestment: $('#initialInvestment'),
+      horizon: $('#horizon'),
+      monthlyRevenue: $('#monthlyRevenue'),
+      revSlider: $('#revSlider'),
+      variableCost: $('#variableCost'),
+      fixedCost: $('#fixedCost'),
+      growth: $('#growth'),
+      discount: $('#discount'),
+      taxRate: $('#taxRate'),
+      perspective: $('#perspective'),
+      collabToggle: $('#collabToggle'),
+      collabFields: $('#collabFields'),
+      partnerShare: $('#partnerShare'),
+      partnerCapital: $('#partnerCapital'),
+      fixedSplit: $('#fixedSplit'),
+      shareModel: $('#shareModel'),
+      revenueShareTiming: $('#revenueShareTiming'),
+      sensToggle: $('#sensToggle'),
+      sensFields: $('#sensFields'),
+      sensRevenue: $('#sensRevenue'),
+      sensCost: $('#sensCost'),
+      milkExplainer: $('#milkExplainer'),
+      // KPI outputs
+      profitVal: $('#profitVal'), gmVal: $('#gmVal'), cmVal: $('#cmVal'), beVal: $('#beVal'),
+      paybackVal: $('#paybackVal'), npvVal: $('#npvVal'), irrMVal: $('#irrMVal'), irrAVal: $('#irrAVal'),
+      kpiProfit: $('#kpiProfit'), kpiBE: $('#kpiBE'), kpiNPV: $('#kpiNPV'),
+      // charts
+      cfCanvas: $('#cfChart'), plCanvas: $('#plChart'), tornadoCard: $('#tornadoCard'), tornadoCanvas: $('#tornadoChart'), sensNote: $('#sensNote'),
+      // recos
+      recoList: $('#recoList'),
+      // buttons
+      btnCalculate: $('#btnCalculate'), btnSave: $('#btnSave'), btnExport: $('#btnExport'), btnReset: $('#btnReset'),
+      scenarioName: $('#scenarioName'), btnSave2: $('#btnSave2'), btnLoad: $('#btnLoad'), btnDelete: $('#btnDelete'), btnExportJSON: $('#btnExportJSON'), btnImportJSON: $('#btnImportJSON'), importFile: $('#importFile'),
+      perspectivePill: $('#perspectivePill'), perspectiveText: $('#perspectiveText'),
+    };
+
+    const STORAGE_KEY = 'roi_scenarios_v1';
+
+    // Chart instances
+    let cfChart, plChart, tornadoChart;
+
+    // ----------------------- Core Data Flow ------------------
+    /** Collect inputs with validation */
+    function getInputs(){
+      const v = {
+        businessType: els.businessType.value,
+        initialInvestment: Math.max(0, Number(els.initialInvestment.value)||0),
+        horizon: clamp(Number(els.horizon.value)||1, 1, 360),
+        revenue: Math.max(0, Number(els.monthlyRevenue.value)||0),
+        variable: Math.max(0, Number(els.variableCost.value)||0),
+        fixed: Math.max(0, Number(els.fixedCost.value)||0),
+        growth: Number(els.growth.value)||0, // % per month
+        discount: Math.max(0, Number(els.discount.value)||0), // % annual
+        tax: Math.max(0, Number(els.taxRate.value)||0),
+        perspective: els.perspective.value,
+        collab: els.collabToggle.checked,
+        partnerShare: clamp(Number(els.partnerShare.value)||0, 0, 100),
+        partnerCapital: Math.max(0, Number(els.partnerCapital.value)||0),
+        fixedSplit: clamp(Number(els.fixedSplit.value)||100, 0, 100),
+        shareModel: els.shareModel.value, // 'profit' or 'revenue'
+        revenueShareTiming: els.revenueShareTiming.value, // 'after' or 'before'
+        sens: els.sensToggle.checked,
+        sensRevenue: Number(els.sensRevenue.value)||20,
+        sensCost: Number(els.sensCost.value)||20,
+      };
+      return v;
+    }
+
+    /** Simulate month-by-month revenues, costs, profit, net after tax; return arrays and payback */
+    function simulateMonths(inp){
+      const months = inp.horizon;
+      const out = { revenue:[], variable:[], fixed:[], pbt:[], tax:[], net:[], ownerNet:[], cumCF:[], labels:[] };
+      let r = inp.revenue;
+      const g = inp.growth/100; // monthly growth rate
+      for(let t=1; t<=months; t++){
+        const revenue = r;
+        const variable = inp.variable; // keep simple (could scale with revenue if needed)
+        const ownerFixed = inp.collab ? (inp.fixed * (inp.fixedSplit/100)) : inp.fixed;
+        const fixed = inp.perspective==="total"? inp.fixed : ownerFixed;
+
+        // Profit before tax under perspective
+        let pbt;
+        let netAfterTax;
+        if(inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before" && inp.perspective==="owner"){
+          // Owner receives only (1 - share) of revenue; pays their portion of fixed; variable assumed proportional to owner revenue share
+          const ownerRevenue = revenue * (1 - inp.partnerShare/100);
+          const ownerVariable = variable * (1 - inp.partnerShare/100); // simplifying assumption
+          pbt = ownerRevenue - ownerVariable - fixed;
+          const tax = Math.max(0, pbt * (inp.tax/100));
+          netAfterTax = pbt - tax;
+          out.revenue.push(ownerRevenue); out.variable.push(ownerVariable); out.fixed.push(fixed); out.pbt.push(pbt); out.tax.push(tax); out.net.push(netAfterTax); out.ownerNet.push(netAfterTax);
+        } else {
+          // Compute total first
+          const totalPBT = revenue - variable - inp.fixed;
+          const totalTax = Math.max(0, totalPBT * (inp.tax/100));
+          const totalNet = totalPBT - totalTax;
+          // Owner share
+          let ownerNet;
+          if(inp.collab && inp.shareModel==="profit" && inp.perspective==="owner"){
+            ownerNet = totalNet * (1 - inp.partnerShare/100);
+          } else if(inp.collab && inp.shareModel==="revenue" && inp.perspective==="owner"){
+            // After-profit revenue share (treated like profit share here)
+            ownerNet = totalNet * (1 - inp.partnerShare/100);
+          } else {
+            ownerNet = totalNet; // total perspective or no collab
+          }
+          // Record (for charts we show perspective series)
+          const usedRevenue = (inp.perspective==="owner" && inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before") ? revenue*(1-inp.partnerShare/100) : revenue;
+          const usedVariable = (inp.perspective==="owner" && inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before") ? variable*(1-inp.partnerShare/100) : variable;
+          const usedFixed = fixed;
+          const usedPBT = (inp.perspective==="owner" && inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before") ? (usedRevenue - usedVariable - usedFixed) : (totalPBT - (inp.perspective==="owner"? (inp.fixed - usedFixed) : 0));
+          const usedTax = (inp.perspective==="owner" && inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before") ? Math.max(0, usedPBT * (inp.tax/100)) : totalTax;
+          const usedNet = (inp.perspective==="owner" && inp.collab && inp.shareModel==="revenue" && inp.revenueShareTiming==="before") ? (usedPBT - usedTax) : totalNet;
+
+          out.revenue.push(usedRevenue); out.variable.push(usedVariable); out.fixed.push(usedFixed); out.pbt.push(usedPBT); out.tax.push(usedTax); out.net.push(usedNet); out.ownerNet.push(ownerNet);
+        }
+
+        out.labels.push('M'+t);
+        r = r * (1+g);
+      }
+
+      // Cashflow: month 0 includes -InitialInvestment + PartnerCapitalContribution
+      const month0 = -inp.initialInvestment + (inp.collab? inp.partnerCapital:0);
+      const cf = [month0];
+      const series = (inp.perspective==='owner')? out.ownerNet : out.net;
+      for(let i=0;i<series.length;i++){ cf.push(series[i]); }
+      let cum = 0; const cumArr=[];
+      for(let i=0;i<cf.length;i++){ cum += cf[i]; cumArr.push(cum); }
+      out.cumCF = cumArr; // includes month 0 as first point
+
+      // Payback: first t where cum >= 0 (after month 0)
+      let paybackMonths = null;
+      for(let i=1;i<cumArr.length;i++){
+        if(cumArr[i]>=0){
+          // interpolate between i-1 and i
+          const c0 = cumArr[i-1], c1 = cumArr[i];
+          const frac = (0 - c0) / (c1 - c0);
+          paybackMonths = (i-1) + frac; // months
+          break;
+        }
+      }
+      out.paybackMonths = paybackMonths; // may be null
+
+      return out;
+    }
+
+    /** Compute KPIs for month 1 base values and financial metrics */
+    function computeKPIs(inp, sim){
+      const rev1 = sim.revenue[0]||0, var1 = sim.variable[0]||0, fix1 = sim.fixed[0]||0;
+      const pbt1 = rev1 - var1 - fix1;
+      const tax1 = Math.max(0, pbt1 * (inp.tax/100));
+      const net1 = pbt1 - tax1;
+      const gm = rev1>0 ? ((rev1 - var1)/rev1)*100 : NaN;
+      const cm = rev1 - var1;
+      // Break-even revenue
+      let be;
+      const denom = (1 - (var1/(rev1||1))); // guard zero
+      be = (denom<=0)? NaN : (fix1/denom);
+
+      // NPV / IRR
+      const ann = inp.discount/100; const r_month = Math.pow(1+ann,1/12)-1;
+      const cashflows = [ -inp.initialInvestment + (inp.collab? inp.partnerCapital:0), ...((inp.perspective==='owner')? sim.ownerNet : sim.net) ];
+      const npv = computeNPV(cashflows, r_month);
+      const irr_m = computeIRR(cashflows);
+      const irr_a = (irr_m!=null)? (Math.pow(1+irr_m,12)-1) : null;
+
+      return { pbt1, net1, gm, cm, be, r_month, cashflows, npv, irr_m, irr_a };
+    }
+
+    /** NPV given monthly discount */
+    function computeNPV(cashflows, r_month){
+      let npv=0; for(let t=0;t<cashflows.length;t++){ npv += cashflows[t]/Math.pow(1+r_month, t); } return npv;
+    }
+
+    /** IRR via bisection on monthly rate; returns null if not found */
+    function computeIRR(cashflows){
+      // Check sign changes
+      const hasPos = cashflows.some(c=>c>0); const hasNeg = cashflows.some(c=>c<0);
+      if(!(hasPos && hasNeg)) return null;
+      const npvAt = (r)=> cashflows.reduce((s,c,i)=> s + c/Math.pow(1+r, i), 0);
+      let lo = -0.99, hi = 5.0; // -99% to 500% monthly
+      let npvLo = npvAt(lo), npvHi = npvAt(hi);
+      if(npvLo*npvHi>0){ // Try expand hi
+        hi = 20.0; npvHi = npvAt(hi); if(npvLo*npvHi>0) return null;
+      }
+      for(let iter=0; iter<100; iter++){
+        const mid = (lo+hi)/2; const v = npvAt(mid);
+        if(Math.abs(v) < 1e-7) return mid;
+        if(v>0){ lo = mid; } else { hi = mid; }
+      }
+      const root = (lo+hi)/2; if(isFinite(root)) return root; return null;
+    }
+
+    /** Render KPI cards */
+    function renderSummary(inp, sim, kpi){
+      els.profitVal.textContent = formatINR(kpi.net1);
+      els.gmVal.textContent = pctFmt(kpi.gm);
+      els.cmVal.textContent = formatINR(kpi.cm);
+      els.beVal.textContent = isFinite(kpi.be)? formatINR(kpi.be) : 'N/A';
+      const payTxt = (sim.paybackMonths!=null)? `${sim.paybackMonths.toFixed(1)} mo` : 'No payback in horizon';
+      const payDate = (sim.paybackMonths!=null)? ` (≈ ${formatPaybackDate(sim.paybackMonths)})` : '';
+      els.paybackVal.textContent = payTxt + payDate;
+      els.npvVal.textContent = formatINR(kpi.npv);
+      els.irrMVal.textContent = (kpi.irr_m!=null)? (kpi.irr_m*100).toFixed(2)+'%' : 'N/A';
+      els.irrAVal.textContent = (kpi.irr_a!=null)? (kpi.irr_a*100).toFixed(2)+'%' : 'N/A';
+
+      // KPI accenting
+      const classes = (el)=>{ el.classList.remove('ok','warn','bad'); };
+      [els.kpiProfit, els.kpiBE, els.kpiNPV].forEach(classes);
+      if(kpi.net1>0) els.kpiProfit.classList.add('ok'); else els.kpiProfit.classList.add('bad');
+      if(isFinite(kpi.be) && kpi.be <= inp.revenue*1.1) els.kpiBE.classList.add('ok'); else els.kpiBE.classList.add('warn');
+      if(kpi.npv>0) els.kpiNPV.classList.add('ok'); else els.kpiNPV.classList.add('bad');
+
+      // Perspective pill
+      els.perspectiveText.textContent = inp.perspective==='owner' ? 'Owner' : 'Total';
+    }
+
+    /** Format payback calendar date from months */
+    function formatPaybackDate(months){
+      const d = new Date();
+      const m = Math.floor(months);
+      const frac = months - m;
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+      const dt = new Date(start.getFullYear(), start.getMonth()+m, start.getDate());
+      // add fractional months as ~30.44 days
+      dt.setDate(dt.getDate() + Math.round(frac*30.44));
+      return dt.toLocaleDateString(undefined, { month:'short', year:'numeric' });
+    }
+
+    /** Render charts */
+    function renderCharts(inp, sim){
+      const months = [...sim.labels];
+      const cf = sim.cumCF; // includes month 0
+      // Line chart
+      const ctx1 = els.cfCanvas.getContext('2d');
+      if(cfChart) cfChart.destroy();
+      cfChart = new Chart(ctx1, {
+        type:'line', data:{ labels:['M0', ...months], datasets:[{ label:'Cumulative Net Cashflow', data: cf, tension:.2, fill:false }] },
+        options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:true } }, scales:{ x:{ grid:{ display:false } }, y:{ ticks:{ callback:v=> formatINR(v) } } } }
+      });
+
+      // P&L bars for month 1..N (perspective series already applied in simulate)
+      const ctx2 = els.plCanvas.getContext('2d');
+      if(plChart) plChart.destroy();
+      plChart = new Chart(ctx2, {
+        type:'bar', data:{ labels: months, datasets:[
+          { label:'Revenue', data: sim.revenue },
+          { label:'Variable Cost', data: sim.variable },
+          { label:'Fixed Cost', data: sim.fixed },
+          { label:'Net Profit', data: sim.ownerNet } // shows perspective profits
+        ]},
+        options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:true } }, scales:{ y:{ ticks:{ callback:v=> formatINR(v) } } } }
+      });
+    }
+
+    /** Build recommendations */
+    function makeRecommendations(inp, sim, kpi){
+      const recos = [];
+      if(kpi.net1<0){
+        const delta = Math.ceil(Math.abs(kpi.net1));
+        recos.push(`Increase price/volume to add ~${formatINR(delta)} per month to reach break-even.`);
+      } else {
+        recos.push('Healthy positive monthly profit. Consider reinvesting to accelerate growth.');
+      }
+      if(isFinite(kpi.be)){
+        const gap = kpi.be - inp.revenue;
+        if(gap>0){ recos.push(`Boost monthly revenue by ~${formatINR(gap)} to hit break-even.`); }
+      }
+      if(sim.paybackMonths==null){
+        recos.push('Payback not reached in horizon — reduce fixed costs or increase price by 5–10%.');
+      } else if(sim.paybackMonths>12){
+        recos.push('Payback beyond 12 months — negotiate rent or supplier rates.');
+      } else {
+        recos.push('Good — payback within a year, keep costs tight to maintain it.');
+      }
+      if(inp.collab){
+        // Compare no-collab variant briefly for ROI delta
+        const base = { ...inp, collab:false };
+        const sim0 = simulateMonths(base); const k0 = computeKPIs(base, sim0);
+        const deltaNPV = kpi.npv - k0.npv;
+        recos.push(`Collaboration ${deltaNPV>=0? 'improves':'harms'} NPV by ${formatINR(Math.abs(deltaNPV))} under ${inp.perspective} perspective.`);
+      } else {
+        recos.push('Try enabling Collaboration to test partner capital and profit splits.');
+      }
+      return recos;
+    }
+
+    /** Sensitivity tornado: ±X revenue, ±Y costs against base NPV */
+    function runSensitivity(inp){
+      const pts = [-1, -0.5, 0, 0.5, 1];
+      const revAmp = inp.sensRevenue/100, costAmp = inp.sensCost/100;
+      const baseSim = simulateMonths(inp); const baseK = computeKPIs(inp, baseSim);
+      const factors = [];
+      // Revenue factor
+      let revNPVs=[]; for(const p of pts){ const j={...inp, revenue: inp.revenue*(1+p*revAmp)}; const s=simulateMonths(j); const k=computeKPIs(j,s); revNPVs.push(k.npv); }
+      const revImpact = Math.max(...revNPVs)-Math.min(...revNPVs);
+      factors.push({ name:`Revenue ±${inp.sensRevenue}%`, low: Math.min(...revNPVs)-baseK.npv, high: Math.max(...revNPVs)-baseK.npv });
+      // Variable cost factor
+      let varNPVs=[]; for(const p of pts){ const j={...inp, variable: inp.variable*(1+p*costAmp)}; const s=simulateMonths(j); const k=computeKPIs(j,s); varNPVs.push(k.npv); }
+      const varImpact = Math.max(...varNPVs)-Math.min(...varNPVs);
+      factors.push({ name:`Variable Cost ±${inp.sensCost}%`, low: Math.min(...varNPVs)-baseK.npv, high: Math.max(...varNPVs)-baseK.npv });
+      // Fixed cost factor
+      let fixNPVs=[]; for(const p of pts){ const j={...inp, fixed: inp.fixed*(1+p*costAmp)}; const s=simulateMonths(j); const k=computeKPIs(j,s); fixNPVs.push(k.npv); }
+      const fixImpact = Math.max(...fixNPVs)-Math.min(...fixNPVs);
+      factors.push({ name:`Fixed Cost ±${inp.sensCost}%`, low: Math.min(...fixNPVs)-baseK.npv, high: Math.max(...fixNPVs)-baseK.npv });
+
+      // Sort by total swing
+      factors.sort((a,b)=> (Math.abs(b.high-b.low) - Math.abs(a.high-a.low)));
+
+      // Best/worst payback text
+      const bestCase = Math.min(...revNPVs.concat(varNPVs, fixNPVs));
+      const worstCase = Math.max(...revNPVs.concat(varNPVs, fixNPVs));
+      // These are NPVs; for note we recompute payback at extreme ends of rev and costs
+      const bestInp = { ...inp, revenue: inp.revenue*(1+revAmp), variable: inp.variable*(1-costAmp), fixed: inp.fixed*(1-costAmp) };
+      const worstInp = { ...inp, revenue: inp.revenue*(1-revAmp), variable: inp.variable*(1+costAmp), fixed: inp.fixed*(1+costAmp) };
+      const sB = simulateMonths(bestInp), kB = computeKPIs(bestInp, sB);
+      const sW = simulateMonths(worstInp), kW = computeKPIs(worstInp, sW);
+
+      return { baseNPV: baseK.npv, factors, bestPayback: sB.paybackMonths, worstPayback: sW.paybackMonths };
+    }
+
+    /** Render tornado */
+    function renderTornado(sens){
+      els.tornadoCard.style.display = 'block';
+      if(tornadoChart) tornadoChart.destroy();
+      const labels = sens.factors.map(f=> f.name);
+      const lows = sens.factors.map(f=> f.low);
+      const highs = sens.factors.map(f=> f.high);
+      const ctx = els.tornadoCanvas.getContext('2d');
+      tornadoChart = new Chart(ctx, {
+        type:'bar', data:{ labels, datasets:[
+          { label:'Low vs Base (ΔNPV)', data: lows },
+          { label:'High vs Base (ΔNPV)', data: highs }
+        ]}, options:{ indexAxis:'y', responsive:true, maintainAspectRatio:false, scales:{ x:{ ticks:{ callback:v=> formatINR(v) } } } }
+      });
+      const bestTxt = sens.bestPayback!=null? sens.bestPayback.toFixed(1)+' mo' : 'No payback';
+      const worstTxt = sens.worstPayback!=null? sens.worstPayback.toFixed(1)+' mo' : 'No payback';
+      els.sensNote.textContent = `Best case payback ${bestTxt}, worst case ${worstTxt}.`;
+    }
+
+    // ----------------------- Scenario Management -------------
+    function readStore(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}'); }catch(e){ return {}; } }
+    function writeStore(obj){ localStorage.setItem(STORAGE_KEY, JSON.stringify(obj)); }
+
+    function saveScenario(){
+      const name = els.scenarioName.value.trim() || `Scenario ${new Date().toLocaleString()}`;
+      const store = readStore();
+      store[name] = getInputs();
+      writeStore(store);
+      alert(`Saved: ${name}`);
+    }
+
+    function loadScenario(){
+      const store = readStore();
+      const names = Object.keys(store);
+      if(!names.length){ alert('No saved scenarios.'); return; }
+      const name = prompt('Load which scenario?\n'+names.join('\n'));
+      if(!name || !store[name]) return;
+      setInputs(store[name]);
+      calculate();
+    }
+
+    function deleteScenario(){
+      const store = readStore();
+      const names = Object.keys(store);
+      if(!names.length){ alert('No saved scenarios.'); return; }
+      const name = prompt('Delete which scenario?\n'+names.join('\n'));
+      if(!name || !store[name]) return;
+      delete store[name]; writeStore(store); alert('Deleted: '+name);
+    }
+
+    function exportJSON(){
+      const data = readStore();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='roi_scenarios.json'; a.click(); URL.revokeObjectURL(url);
+    }
+
+    function importJSON(file){
+      const reader = new FileReader();
+      reader.onload = ()=>{ try{ const obj = JSON.parse(reader.result); writeStore(obj); alert('Imported scenarios.'); }catch(e){ alert('Invalid JSON.'); } };
+      reader.readAsText(file);
+    }
+
+    // ----------------------- I/O Wiring ----------------------
+    function setInputs(v){
+      els.businessType.value = v.businessType || 'Custom';
+      els.initialInvestment.value = v.initialInvestment;
+      els.horizon.value = v.horizon;
+      els.monthlyRevenue.value = v.revenue; els.revSlider.value = v.revenue;
+      els.variableCost.value = v.variable;
+      els.fixedCost.value = v.fixed;
+      els.growth.value = v.growth;
+      els.discount.value = v.discount;
+      els.taxRate.value = v.tax;
+      els.perspective.value = v.perspective || 'owner';
+      els.collabToggle.checked = !!v.collab; els.collabFields.style.display = v.collab? 'block':'none';
+      els.partnerShare.value = v.partnerShare || 0;
+      els.partnerCapital.value = v.partnerCapital || 0;
+      els.fixedSplit.value = v.fixedSplit ?? 100;
+      els.shareModel.value = v.shareModel || 'profit';
+      els.revenueShareTiming.value = v.revenueShareTiming || 'after';
+      els.sensToggle.checked = !!v.sens; els.sensFields.style.display = v.sens? 'block':'none';
+      els.sensRevenue.value = v.sensRevenue || 20; els.sensCost.value = v.sensCost || 20;
+      // Explainer
+      const p = BUSINESS_PRESETS[els.businessType.value]; els.milkExplainer.textContent = p? p.explainer : '';
+    }
+
+    function hookInputs(){
+      const onChange = debounce(()=> calculate(), 180);
+      [
+        els.businessType, els.initialInvestment, els.horizon, els.monthlyRevenue, els.revSlider, els.variableCost, els.fixedCost,
+        els.growth, els.discount, els.taxRate, els.perspective,
+        els.collabToggle, els.partnerShare, els.partnerCapital, els.fixedSplit, els.shareModel, els.revenueShareTiming,
+        els.sensToggle, els.sensRevenue, els.sensCost
+      ].forEach(el=> el.addEventListener('input', onChange));
+
+      els.revSlider.addEventListener('input', ()=>{ els.monthlyRevenue.value = els.revSlider.value; });
+      els.monthlyRevenue.addEventListener('input', ()=>{ els.revSlider.value = els.monthlyRevenue.value; });
+
+      els.collabToggle.addEventListener('change', ()=>{ els.collabFields.style.display = els.collabToggle.checked? 'block':'none'; });
+      els.sensToggle.addEventListener('change', ()=>{ els.sensFields.style.display = els.sensToggle.checked? 'block':'none'; });
+
+      els.businessType.addEventListener('change', ()=>{
+        const p = BUSINESS_PRESETS[els.businessType.value];
+        if(p){ setInputs({ businessType: els.businessType.value, initialInvestment:p.initialInvestment, horizon:p.horizon, revenue:p.revenue, variable:p.variable, fixed:p.fixed, growth:p.growth, discount:p.discount, tax:p.tax, perspective: els.perspective.value, collab:false, fixedSplit:100, shareModel:'profit', revenueShareTiming:'after', sens:false, sensRevenue:20, sensCost:20 }); }
+      });
+
+      // Buttons
+      els.btnCalculate.addEventListener('click', ()=> calculate());
+      els.btnReset.addEventListener('click', ()=>{ setInputs({ businessType:'Milk/Dairy', ...BUSINESS_PRESETS['Milk/Dairy'], perspective:'owner', collab:false, fixedSplit:100, shareModel:'profit', revenueShareTiming:'after', sens:false, sensRevenue:20, sensCost:20 }); calculate(); });
+      els.btnExport.addEventListener('click', ()=>{ window.print(); });
+      els.btnSave.addEventListener('click', saveScenario);
+      els.btnSave2.addEventListener('click', saveScenario);
+      els.btnLoad.addEventListener('click', loadScenario);
+      els.btnDelete.addEventListener('click', deleteScenario);
+      els.btnExportJSON.addEventListener('click', exportJSON);
+      els.btnImportJSON.addEventListener('click', ()=> els.importFile.click());
+      els.importFile.addEventListener('change', (e)=>{ const f=e.target.files[0]; if(f) importJSON(f); e.target.value=''; });
+    }
+
+    // ----------------------- Calculate -----------------------
+    function calculate(){
+      const inp = getInputs();
+      // Warnings
+      if(inp.horizon<1){ inp.horizon = 1; }
+      if(inp.revenue<=0){ /* allow zero revenue */ }
+
+      const sim = simulateMonths(inp);
+      const kpi = computeKPIs(inp, sim);
+      renderSummary(inp, sim, kpi);
+      renderCharts(inp, sim);
+
+      // Sensitivity
+      if(inp.sens){ const sens = runSensitivity(inp); renderTornado(sens); } else { els.tornadoCard.style.display='none'; }
+
+      // Recos
+      const recos = makeRecommendations(inp, sim, kpi);
+      els.recoList.innerHTML = recos.map(r=> `<li>${r}</li>`).join('');
+    }
+
+    // ----------------------- Service Worker (inline) ---------
+    function registerSW(){
+      if(!('serviceWorker' in navigator)) return;
+      const swCode = `self.addEventListener('install', e=>{ e.waitUntil(caches.open('roi-sim-v1').then(c=>c.addAll(['./']))); self.skipWaiting();}); self.addEventListener('activate', e=>self.clients.claim()); self.addEventListener('fetch', e=>{ e.respondWith(caches.match(e.request).then(r=> r || fetch(e.request).then(res=>{ const copy = res.clone(); caches.open('roi-sim-v1').then(c=> c.put(e.request, copy)); return res; }))); });`;
+      const blob = new Blob([swCode], {type:'text/javascript'});
+      const url = URL.createObjectURL(blob);
+      navigator.serviceWorker.register(url).catch(()=>{});
+    }
+
+    // ----------------------- Init ----------------------------
+    function init(){
+      hookInputs();
+      setInputs({ businessType:'Milk/Dairy', ...BUSINESS_PRESETS['Milk/Dairy'], perspective:'owner', collab:false, fixedSplit:100, shareModel:'profit', revenueShareTiming:'after', sens:false, sensRevenue:20, sensCost:20 });
+      calculate();
+      registerSW();
+    }
+
+    // Wait for Chart.js then init
+    window.addEventListener('load', init);
+
+    // Expose for debugging (no globals leak for production)
+    window.__ROI__ = { getInputs, simulateMonths, computeKPIs, computeNPV, computeIRR, formatINR };
+
+  })();
+  </script>
+</body>
+</html>
